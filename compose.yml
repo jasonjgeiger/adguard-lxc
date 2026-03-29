@@ -1,0 +1,35 @@
+# Docker Compose — AdGuard Home HA (Docker Engine 29.x / Compose v2)
+# network_mode: host — both services bind directly to the LXC NIC.
+# keepalived runs natively on the LXC host (see setup.sh + keepalived/).
+name: adguard-ha
+
+services:
+  adguardhome:
+    container_name: adguardhome
+    image: adguard/adguardhome:latest
+    network_mode: host
+    volumes:
+      - ./adguardhome/conf:/opt/adguardhome/conf
+      - ./adguardhome/work:/opt/adguardhome/work
+    environment:
+      TZ: ${TZ:-America/Los_Angeles}
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:${AGH_WEB_PORT:-3000}/control/status >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+  adguardhome-sync:
+    container_name: adguardhome-sync
+    image: ghcr.io/bakito/adguardhome-sync:latest
+    network_mode: host
+    depends_on:
+      adguardhome:
+        condition: service_healthy
+    volumes:
+      - ./adguardhome-sync.yaml:/opt/adguardhome-sync/adguardhome-sync.yaml:ro
+    environment:
+      TZ: ${TZ:-America/Los_Angeles}
+    restart: unless-stopped

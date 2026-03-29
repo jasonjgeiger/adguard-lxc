@@ -1,0 +1,5 @@
+.env
+adguardhome-sync.yaml
+keepalived/keepalived.conf
+adguardhome/conf/
+adguardhome/work/
