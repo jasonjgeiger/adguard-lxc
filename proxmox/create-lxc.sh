@@ -33,7 +33,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 
 # ── Parse flags ───────────────────────────────────────────────────────────────
-CTID="" HOSTNAME_LXC="" IP="" GW="" BRIDGE="" STORAGE="" DISK="" MEM="" CORES=""
+CTID="" HOSTNAME_LXC="" IP="" GW="" BRIDGE="" STORAGE="" DISK="" MEM="" CORES="" ROOT_PASS=""
 
 while [[ $# -gt 0 ]]; do
   case $1 in
@@ -46,6 +46,7 @@ while [[ $# -gt 0 ]]; do
     --disk)     DISK="$2";        shift 2 ;;
     --mem)      MEM="$2";         shift 2 ;;
     --cores)    CORES="$2";       shift 2 ;;
+    --password) ROOT_PASS="$2";   shift 2 ;;
     -h|--help)
       grep '^# ' "$0" | head -20 | sed 's/^# //'
       exit 0 ;;
@@ -108,6 +109,16 @@ fi
 [[ -z "$MEM" ]]   && prompt "Memory (MB)"    MEM  "512"
 [[ -z "$CORES" ]] && prompt "CPU cores"      CORES "2"
 
+if [[ -z "$ROOT_PASS" ]]; then
+  local p1 p2
+  while true; do
+    read -r -s -p "Root password for LXC: " p1; echo
+    read -r -s -p "Confirm: " p2; echo
+    [[ -n "$p1" && "$p1" == "$p2" ]] && { ROOT_PASS="$p1"; break; }
+    echo "  Passwords must match and be non-empty."
+  done
+fi
+
 echo
 info "Node summary:"
 echo "  CTID:      $CTID"
@@ -146,7 +157,7 @@ pct create "$CTID" "local:vztmpl/$TEMPLATE" \
   --hostname   "$HOSTNAME_LXC" \
   --ostype     debian \
   --arch       amd64 \
-  --unprivileged 1 \
+  --unprivileged 0 \
   --features   "nesting=1,keyctl=1" \
   --cores      "$CORES" \
   --memory     "$MEM" \
@@ -154,18 +165,11 @@ pct create "$CTID" "local:vztmpl/$TEMPLATE" \
   --rootfs     "${STORAGE}:${DISK}" \
   --net0       "name=eth0,bridge=${BRIDGE},ip=${IP},gw=${GW},firewall=0" \
   --nameserver "1.1.1.1 8.8.8.8" \
+  --password   "$ROOT_PASS" \
   --onboot     1 \
   --start      0
-
-# ── Add capabilities for keepalived (NET_ADMIN, NET_RAW, NET_BROADCAST) ───────
-# These must be in the conf file — pct create has no flag for cap.keep.
-LXC_CONF="/etc/pve/lxc/${CTID}.conf"
-step "Configuring LXC capabilities for keepalived"
-{
-  echo "# keepalived requires NET_ADMIN, NET_BROADCAST, NET_RAW"
-  echo "lxc.cap.keep: net_admin net_broadcast net_raw"
-} >> "$LXC_CONF"
-info "Capabilities added to $LXC_CONF"
+# Privileged (unprivileged=0) gives NET_ADMIN/NET_RAW/NET_BROADCAST needed by keepalived.
+# lxc.cap.keep is NOT used — it causes startup failures on modern Proxmox.
 
 # ── Start and wait for boot ───────────────────────────────────────────────────
 step "Starting LXC $CTID"
@@ -191,27 +195,13 @@ pct exec "$CTID" -- bash -c "
 "
 info "Prerequisites installed"
 
-# ── Push project files into the LXC ──────────────────────────────────────────
-step "Copying project files into LXC"
-TARBALL="/tmp/adguard-ha-$CTID.tar.gz"
-tar czf "$TARBALL" -C "$PROJECT_ROOT" \
-  --exclude='.git' \
-  --exclude='adguardhome/conf' \
-  --exclude='adguardhome/work' \
-  --exclude='.env' \
-  --exclude='adguardhome-sync.yaml' \
-  --exclude='keepalived/keepalived.conf' \
-  .
-
-pct push "$CTID" "$TARBALL" /root/adguard-ha.tar.gz
+# ── Clone project from GitHub ─────────────────────────────────────────────────
+step "Cloning project into LXC"
 pct exec "$CTID" -- bash -c "
-  mkdir -p /opt/adguard-ha
-  tar xzf /root/adguard-ha.tar.gz -C /opt/adguard-ha
-  rm /root/adguard-ha.tar.gz
+  git clone https://github.com/jasonjgeiger/adguard-lxc.git /opt/adguard-ha
   chmod +x /opt/adguard-ha/stack.sh /opt/adguard-ha/setup.sh
 "
-rm -f "$TARBALL"
-info "Project deployed to /opt/adguard-ha"
+info "Project cloned to /opt/adguard-ha"
 
 # ── Run setup.sh inside LXC ──────────────────────────────────────────────────
 step "Running setup.sh inside LXC $CTID"
