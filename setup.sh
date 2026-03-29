@@ -119,10 +119,11 @@ echo "    1. cd into the project directory (clone/copy the repo)"
 echo "    2. ./stack.sh init              — configure this node (.env + configs)"
 echo "    3. sudo ./stack.sh apply-keepalived   — deploy keepalived config + start service"
 echo "    4. ./stack.sh up                — start AdGuard Home + sync"
-if groups "$SUDO_USER" 2>/dev/null | grep -qv docker; then
+CALLING_USER="${SUDO_USER:-}"
+if [[ -n "$CALLING_USER" ]] && ! groups "$CALLING_USER" 2>/dev/null | grep -q docker; then
   echo
   warn "Add your user to the docker group to run stack.sh without sudo:"
-  echo "    sudo usermod -aG docker ${SUDO_USER:-\$USER} && newgrp docker"
+  echo "    sudo usermod -aG docker ${CALLING_USER} && newgrp docker"
 fi
 echo
 
